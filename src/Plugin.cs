@@ -1,0 +1,359 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using EFT;
+using EFT.InputSystem;
+using EFT.InventoryLogic;
+using HarmonyLib;
+using UnityEngine;
+
+namespace TacticalSelector;
+
+[BepInPlugin(Guid, Name, Version)]
+public sealed class Plugin : BaseUnityPlugin
+{
+    public const string Guid = "com.pappy.tacticalselector";
+    public const string Name = "Pappy-TacticalSelector";
+    public const string Version = "1.2.0";
+
+    internal static ManualLogSource Log;
+    internal static Plugin Instance;
+
+    internal static ConfigEntry<bool> Enabled;
+    internal static ConfigEntry<KeyCode> MenuKey;
+    internal static ConfigEntry<float> HoldTime;
+    internal static ConfigEntry<int> MinDevices;
+    internal static ConfigEntry<float> MouseGain;
+    internal static ConfigEntry<float> Deadzone;
+    internal static ConfigEntry<float> MenuScale;
+    internal static ConfigEntry<bool> DebugLogging;
+
+    private void Awake()
+    {
+        Log = Logger;
+        Instance = this;
+
+        Enabled = Config.Bind("1. General", "Enabled", true,
+            "Hold the tactical key to pick one device. A short tap keeps the vanilla toggle-all behavior.");
+        MenuKey = Config.Bind("1. General", "Tactical Key", KeyCode.T,
+            "Must match your in-game 'Tactical device' key binding. If they differ the mod stays out of the way.");
+        HoldTime = Config.Bind("1. General", "Hold Time", 0.25f,
+            new ConfigDescription("Seconds the key must be held before the selector opens. Shorter = vanilla tap.",
+                new AcceptableValueRange<float>(0.1f, 1f)));
+        MinDevices = Config.Bind("1. General", "Minimum Devices", 2,
+            new ConfigDescription("Only open the selector when the weapon has at least this many devices. With fewer, T works like vanilla.",
+                new AcceptableValueRange<int>(1, 6)));
+        MouseGain = Config.Bind("2. Menu", "Mouse Sensitivity", 12f,
+            new ConfigDescription("How fast the mouse moves the selector cursor.",
+                new AcceptableValueRange<float>(1f, 60f)));
+        Deadzone = Config.Bind("2. Menu", "Center Deadzone", 0.3f,
+            new ConfigDescription("Fraction of the ring radius treated as 'nothing selected'. Releasing in the center cancels.",
+                new AcceptableValueRange<float>(0f, 0.8f)));
+        MenuScale = Config.Bind("2. Menu", "Menu Scale", 1f,
+            new ConfigDescription("Size of the selector.", new AcceptableValueRange<float>(0.5f, 2f)));
+        DebugLogging = Config.Bind("3. Debug", "Debug Logging", false, "Log selector actions to LogOutput.log.");
+
+        new Harmony(Guid).PatchAll(typeof(Patches));
+        Log.LogInfo($"{Name} {Version} loaded");
+    }
+
+    private void Update()
+    {
+        try { Selector.Update(); }
+        catch (Exception e)
+        {
+            Log.LogError(e);
+            Selector.Reset();
+        }
+    }
+
+    private void OnGUI()
+    {
+        try { Selector.Draw(); }
+        catch (Exception e)
+        {
+            Log.LogError(e);
+            Selector.Reset();
+        }
+    }
+}
+
+internal static class Patches
+{
+    // Intercept the tactical-device key press for the local player.
+    [HarmonyPatch(typeof(FirearmHandsInputTranslator), nameof(FirearmHandsInputTranslator.TranslateCommand))]
+    [HarmonyPrefix]
+    private static bool TranslateCommandPrefix(FirearmHandsInputTranslator __instance, ECommand command,
+        ref InputNode.ETranslateResult __result)
+    {
+        if (Selector.Bypass) return true;
+        Player player = __instance._player;
+        if (player == null || !player.IsYourPlayer) return true;
+
+        if (Selector.IsMenuOpen)
+        {
+            // Mouse buttons are used by the menu; don't fire or aim while it's up.
+            if (command == ECommand.ToggleShooting || command == ECommand.ToggleAlternativeShooting ||
+                command == ECommand.ToggleTacticalDevice || command == ECommand.NextTacticalDevice)
+            {
+                __result = InputNode.ETranslateResult.Ignore;
+                return false;
+            }
+            return true;
+        }
+
+        if (command != ECommand.ToggleTacticalDevice) return true;
+        if (Selector.IsPending)
+        {
+            __result = InputNode.ETranslateResult.Ignore;
+            return false;
+        }
+        if (!Plugin.Enabled.Value) return true;
+        // Hold-to-use mode in game settings: leave vanilla alone.
+        if (!__instance.IsPressTacticalInteraction) return true;
+        // Key bound to something other than our configured key: leave vanilla alone.
+        if (!Input.GetKey(Plugin.MenuKey.Value)) return true;
+
+        LightsState[] states = __instance.GetCurrentLightStates();
+        if (states == null || states.Length < Plugin.MinDevices.Value) return true;
+
+        Selector.BeginPending(__instance);
+        __result = InputNode.ETranslateResult.Ignore;
+        return false;
+    }
+
+    // Freeze camera look while the selector is open; the mouse drives the selector instead.
+    [HarmonyPatch(typeof(MoveInputTranslator), nameof(MoveInputTranslator.TranslateAxes))]
+    [HarmonyPrefix]
+    private static void TranslateAxesPrefix(MoveInputTranslator __instance, ref float[] axes)
+    {
+        if (!Selector.IsMenuOpen || axes == null) return;
+        Player p = __instance._controller;
+        if (p == null || !p.IsYourPlayer) return;
+        for (int i = 2; i <= 5 && i < axes.Length; i++) axes[i] = 0f;
+    }
+}
+
+internal sealed class DeviceEntry
+{
+    public string Id;
+    public string Name;
+    public bool IsActive;
+    public int Mode;
+    public int ModesCount;
+    public string TypeLabel;
+    public Item Item;
+}
+
+internal static class Selector
+{
+    private enum State { Idle, Pending, Open }
+
+    private static State _state = State.Idle;
+    private static FirearmHandsInputTranslator _translator;
+    private static float _pressTime;
+    private static Vector2 _cursor; // pixels, y up
+    private static int _hovered = -1;
+    private static bool _clickedThisSession;
+    private static readonly List<DeviceEntry> _devices = new List<DeviceEntry>();
+
+    internal static bool Bypass;
+    internal static bool IsPending => _state == State.Pending;
+    internal static bool IsMenuOpen => _state == State.Open;
+
+    private static float Scale => Plugin.MenuScale.Value * Mathf.Max(0.6f, Screen.height / 1080f);
+    private static float Radius => 150f * Scale;
+
+    internal static void Reset()
+    {
+        _state = State.Idle;
+        _translator = null;
+        _hovered = -1;
+        _devices.Clear();
+    }
+
+    internal static void BeginPending(FirearmHandsInputTranslator translator)
+    {
+        _translator = translator;
+        _pressTime = Time.unscaledTime;
+        _state = State.Pending;
+    }
+
+    private static bool TranslatorValid()
+    {
+        if (_translator == null) return false;
+        Player p = _translator._player;
+        if (p == null || !p.HealthController.IsAlive) return false;
+        if (!ReferenceEquals(p.HandsController, _translator._controller)) return false;
+        return _translator._controller?.Item != null;
+    }
+
+    internal static void Update()
+    {
+        if (_state == State.Idle) return;
+        if (!TranslatorValid())
+        {
+            Reset();
+            return;
+        }
+
+        bool held = Input.GetKey(Plugin.MenuKey.Value);
+
+        if (_state == State.Pending)
+        {
+            if (!held)
+            {
+                // Short tap: run the vanilla toggle-all.
+                FirearmHandsInputTranslator t = _translator;
+                Reset();
+                Bypass = true;
+                try { t.TranslateCommand(ECommand.ToggleTacticalDevice); }
+                finally { Bypass = false; }
+                Debug("tap -> vanilla toggle");
+                return;
+            }
+            if (Time.unscaledTime - _pressTime >= Plugin.HoldTime.Value)
+            {
+                RefreshDevices();
+                if (_devices.Count == 0) { Reset(); return; }
+                _cursor = Vector2.zero;
+                _hovered = -1;
+                _clickedThisSession = false;
+                _state = State.Open;
+                Ui.OnOpen();
+                Debug($"menu open, {_devices.Count} devices");
+            }
+            return;
+        }
+
+        // Open
+        RefreshDevices();
+        if (_devices.Count == 0) { Reset(); return; }
+
+        float gain = Plugin.MouseGain.Value;
+        _cursor += new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")) * gain;
+        if (_cursor.magnitude > Radius) _cursor = _cursor.normalized * Radius;
+        _hovered = HoveredIndex();
+
+        if (Input.GetMouseButtonDown(0) && _hovered >= 0)
+        {
+            ApplyToggle(_hovered);
+            _clickedThisSession = true;
+        }
+        if (Input.GetMouseButtonDown(1) && _hovered >= 0)
+        {
+            ApplyNextMode(_hovered);
+        }
+
+        if (!held)
+        {
+            if (_hovered >= 0 && !_clickedThisSession) ApplyToggle(_hovered);
+            Reset();
+        }
+    }
+
+    // Card i sits at angle StartAngle - i*step (clockwise). Two devices = left/right.
+    internal static float StartAngle(int n) => n == 2 ? 180f : 90f;
+
+    internal static float CardAngle(int i, int n) => StartAngle(n) - i * (360f / n);
+
+    private static int HoveredIndex()
+    {
+        int n = _devices.Count;
+        if (n == 0) return -1;
+        if (_cursor.magnitude < Radius * Plugin.Deadzone.Value) return -1;
+        if (n == 1) return 0;
+        float ang = Mathf.Atan2(_cursor.y, _cursor.x) * Mathf.Rad2Deg;
+        float step = 360f / n;
+        float fromStart = Mathf.Repeat(StartAngle(n) - ang, 360f);
+        return Mathf.RoundToInt(fromStart / step) % n;
+    }
+
+    internal static IReadOnlyList<DeviceEntry> Devices => _devices;
+    internal static int Hovered => _hovered;
+    internal static Vector2 Cursor => _cursor;
+    internal static float RingRadius => Radius;
+    internal static float UiScale => Scale;
+    internal static string WeaponName
+    {
+        get
+        {
+            try { return _translator?._controller?.Item?.ShortName.Localized() ?? ""; }
+            catch { return ""; }
+        }
+    }
+
+    private static void RefreshDevices()
+    {
+        _devices.Clear();
+        Weapon weapon = _translator._controller.Item;
+        foreach (LightComponent lc in weapon.AllSlots.Select(s => s.ContainedItem).GetComponents<LightComponent>())
+        {
+            if (lc?.Item == null) continue;
+            string name;
+            try { name = lc.Item.ShortName.Localized(); }
+            catch { name = lc.Item.TemplateId.ToString(); }
+            _devices.Add(new DeviceEntry
+            {
+                Id = lc.Item.Id,
+                Name = name,
+                IsActive = lc.IsActive,
+                Mode = lc.SelectedMode,
+                ModesCount = lc._template?.ModesCount ?? 1,
+                TypeLabel = TypeLabelFor(lc.Item),
+                Item = lc.Item,
+            });
+        }
+    }
+
+    private static string TypeLabelFor(Item item)
+    {
+        if (item is TacticalCombo) return "TACTICAL DEVICE";
+        if (item is LightLaser) return "LASER";
+        if (item is Flashlight) return "FLASHLIGHT";
+        return "DEVICE";
+    }
+
+    private static void ApplyToggle(int index)
+    {
+        DeviceEntry d = _devices[index];
+        Apply(d.Id, toggle: true, nextMode: false);
+        Debug($"toggle {d.Name} -> {!d.IsActive}");
+    }
+
+    private static void ApplyNextMode(int index)
+    {
+        DeviceEntry d = _devices[index];
+        if (d.ModesCount <= 1) return;
+        Apply(d.Id, toggle: false, nextMode: true);
+        Debug($"mode {d.Name} -> {(d.Mode + 1) % d.ModesCount}");
+    }
+
+    private static void Apply(string id, bool toggle, bool nextMode)
+    {
+        LightsState[] states = _translator.GetCurrentLightStates();
+        if (states == null) return;
+        for (int i = 0; i < states.Length; i++)
+        {
+            if (states[i].Id != id) continue;
+            if (toggle) states[i].IsActive = !states[i].IsActive;
+            if (nextMode) states[i].LightMode++;
+        }
+        _translator._controller.SetLightsState(states, force: false, animated: true);
+    }
+
+    private static void Debug(string msg)
+    {
+        if (Plugin.DebugLogging.Value) Plugin.Log.LogInfo(msg);
+    }
+
+    internal static void Draw()
+    {
+        if (_state != State.Open || _devices.Count == 0) return;
+        if (Event.current.type != EventType.Repaint) return;
+        Ui.Draw();
+    }
+}
