@@ -32,11 +32,11 @@ Works with Fika. Every change goes through the game's own `SetLightsState` call,
 
 ## Uninstall
 
-Delete `BepInEx\plugins\Pappy-TacticalSelector` and `BepInEx\config\com.pappy.tacticalselector.cfg`.
+Delete `BepInEx\plugins\Pappy-TacticalSelector` and `BepInEx\config\com.pappysmokepole.tacticalselector.cfg`.
 
 ## Configuration
 
-Settings are in `BepInEx\config\com.pappy.tacticalselector.cfg`, or in-game with the BepInEx Configuration Manager (F12).
+Settings are in `BepInEx\config\com.pappysmokepole.tacticalselector.cfg`, or in-game with the BepInEx Configuration Manager (F12).
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -72,7 +72,7 @@ The project references game and BepInEx DLLs straight from your SPT install (`Es
 
 ## Changelog
 
-- **1.2.0**: Renamed to Pappy-TacticalSelector. New plugin GUID `com.pappy.tacticalselector` (settings reset once; see Install step 4). No gameplay changes.
+- **1.2.0**: Renamed to PappySmokePole-TacticalSelector (by Pappy). New plugin GUID `com.pappysmokepole.tacticalselector` (settings reset once; see Install step 4). No gameplay changes.
 - **1.1.0**: Polished radial cards with item icons, ON/OFF pills, mode pips, fade-in and hover glow.
 - **1.0.0**: First release.
 

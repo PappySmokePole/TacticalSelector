@@ -10,7 +10,7 @@
     <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Product>Pappy-TacticalSelector</Product>
+    <Product>PappySmokePole-TacticalSelector</Product>
     <Company>Pappy</Company>
     <Nullable>disable</Nullable>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
