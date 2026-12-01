@@ -291,7 +291,6 @@ internal static class Ui
             Line(from, to, 2f * s, new Color(Accent.r, Accent.g, Accent.b, 0.55f * alpha));
         }
 
-        string weapon = Selector.WeaponName;
         if (hovered >= 0)
         {
             DeviceEntry hd = devices[hovered];
@@ -303,7 +302,7 @@ internal static class Ui
         }
         else
         {
-            Text(new Rect(hub.x, hub.y + hubD * 0.22f, hubD, hubD * 0.3f), weapon.ToUpperInvariant(), _hub, TextMain, alpha);
+            Text(new Rect(hub.x, hub.y + hubD * 0.22f, hubD, hubD * 0.3f), Selector.WeaponLabel, _hub, TextMain, alpha);
             Text(new Rect(hub.x + 6 * s, hub.y + hubD * 0.5f, hubD - 12 * s, hubD * 0.25f), "release = cancel", _hint, TextDim, alpha);
         }
 

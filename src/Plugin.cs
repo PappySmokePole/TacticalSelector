@@ -17,7 +17,7 @@ public sealed class Plugin : BaseUnityPlugin
 {
     public const string Guid = "com.pappysmokepole.tacticalselector";
     public const string Name = "PappySmokePole-TacticalSelector";
-    public const string Version = "1.2.0";
+    public const string Version = "1.2.1";
 
     internal static ManualLogSource Log;
     internal static Plugin Instance;
@@ -56,16 +56,25 @@ public sealed class Plugin : BaseUnityPlugin
             new ConfigDescription("Size of the selector.", new AcceptableValueRange<float>(0.5f, 2f)));
         DebugLogging = Config.Bind("3. Debug", "Debug Logging", false, "Log selector actions to LogOutput.log.");
 
+        // Update/OnGUI live on a separate component that is only enabled while the
+        // key is held or the menu is open, so the mod costs nothing per frame otherwise.
+        Selector.Runner = gameObject.AddComponent<SelectorRunner>();
+        Selector.Runner.enabled = false;
+
         new Harmony(Guid).PatchAll(typeof(Patches));
         Log.LogInfo($"{Name} {Version} loaded");
     }
+}
 
+/// <summary>Per-frame driver. Disabled (no Update/OnGUI calls) while the selector is idle.</summary>
+internal sealed class SelectorRunner : MonoBehaviour
+{
     private void Update()
     {
         try { Selector.Update(); }
         catch (Exception e)
         {
-            Log.LogError(e);
+            Plugin.Log.LogError(e);
             Selector.Reset();
         }
     }
@@ -75,7 +84,7 @@ public sealed class Plugin : BaseUnityPlugin
         try { Selector.Draw(); }
         catch (Exception e)
         {
-            Log.LogError(e);
+            Plugin.Log.LogError(e);
             Selector.Reset();
         }
     }
@@ -89,7 +98,10 @@ internal static class Patches
     private static bool TranslateCommandPrefix(FirearmHandsInputTranslator __instance, ECommand command,
         ref InputNode.ETranslateResult __result)
     {
+        // Cheapest checks first: almost every command is irrelevant while the selector is idle.
         if (Selector.Bypass) return true;
+        bool idle = !Selector.IsMenuOpen && !Selector.IsPending;
+        if (idle && command != ECommand.ToggleTacticalDevice) return true;
         Player player = __instance._player;
         if (player == null || !player.IsYourPlayer) return true;
 
@@ -146,6 +158,7 @@ internal sealed class DeviceEntry
     public int ModesCount;
     public string TypeLabel;
     public Item Item;
+    public LightComponent Light;
 }
 
 internal static class Selector
@@ -159,7 +172,9 @@ internal static class Selector
     private static int _hovered = -1;
     private static bool _clickedThisSession;
     private static readonly List<DeviceEntry> _devices = new List<DeviceEntry>();
+    private static string _weaponLabel = "";
 
+    internal static SelectorRunner Runner;
     internal static bool Bypass;
     internal static bool IsPending => _state == State.Pending;
     internal static bool IsMenuOpen => _state == State.Open;
@@ -173,6 +188,8 @@ internal static class Selector
         _translator = null;
         _hovered = -1;
         _devices.Clear();
+        _weaponLabel = "";
+        if (Runner != null) Runner.enabled = false;
     }
 
     internal static void BeginPending(FirearmHandsInputTranslator translator)
@@ -180,6 +197,7 @@ internal static class Selector
         _translator = translator;
         _pressTime = Time.unscaledTime;
         _state = State.Pending;
+        if (Runner != null) Runner.enabled = true;
     }
 
     private static bool TranslatorValid()
@@ -212,7 +230,7 @@ internal static class Selector
                 Bypass = true;
                 try { t.TranslateCommand(ECommand.ToggleTacticalDevice); }
                 finally { Bypass = false; }
-                Debug("tap -> vanilla toggle");
+                if (Plugin.DebugLogging.Value) Debug("tap -> vanilla toggle");
                 return;
             }
             if (Time.unscaledTime - _pressTime >= Plugin.HoldTime.Value)
@@ -224,14 +242,14 @@ internal static class Selector
                 _clickedThisSession = false;
                 _state = State.Open;
                 Ui.OnOpen();
-                Debug($"menu open, {_devices.Count} devices");
+                if (Plugin.DebugLogging.Value) Debug($"menu open, {_devices.Count} devices");
             }
             return;
         }
 
-        // Open
-        RefreshDevices();
-        if (_devices.Count == 0) { Reset(); return; }
+        // Open: the device list was built when the menu opened. Each frame only re-read
+        // on/off and mode from the cached components (no allocations, no LINQ, no localization).
+        SyncDevices();
 
         float gain = Plugin.MouseGain.Value;
         _cursor += new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")) * gain;
@@ -277,19 +295,15 @@ internal static class Selector
     internal static Vector2 Cursor => _cursor;
     internal static float RingRadius => Radius;
     internal static float UiScale => Scale;
-    internal static string WeaponName
-    {
-        get
-        {
-            try { return _translator?._controller?.Item?.ShortName.Localized() ?? ""; }
-            catch { return ""; }
-        }
-    }
+    /// <summary>Weapon short name, upper-cased once when the menu opens.</summary>
+    internal static string WeaponLabel => _weaponLabel;
 
     private static void RefreshDevices()
     {
         _devices.Clear();
         Weapon weapon = _translator._controller.Item;
+        try { _weaponLabel = (weapon.ShortName.Localized() ?? "").ToUpperInvariant(); }
+        catch { _weaponLabel = ""; }
         foreach (LightComponent lc in weapon.AllSlots.Select(s => s.ContainedItem).GetComponents<LightComponent>())
         {
             if (lc?.Item == null) continue;
@@ -305,7 +319,19 @@ internal static class Selector
                 ModesCount = lc._template?.ModesCount ?? 1,
                 TypeLabel = TypeLabelFor(lc.Item),
                 Item = lc.Item,
+                Light = lc,
             });
+        }
+    }
+
+    private static void SyncDevices()
+    {
+        for (int i = 0; i < _devices.Count; i++)
+        {
+            DeviceEntry d = _devices[i];
+            if (d.Light == null) continue;
+            d.IsActive = d.Light.IsActive;
+            d.Mode = d.Light.SelectedMode;
         }
     }
 
@@ -321,7 +347,7 @@ internal static class Selector
     {
         DeviceEntry d = _devices[index];
         Apply(d.Id, toggle: true, nextMode: false);
-        Debug($"toggle {d.Name} -> {!d.IsActive}");
+        if (Plugin.DebugLogging.Value) Debug($"toggle {d.Name} -> {!d.IsActive}");
     }
 
     private static void ApplyNextMode(int index)
@@ -329,7 +355,7 @@ internal static class Selector
         DeviceEntry d = _devices[index];
         if (d.ModesCount <= 1) return;
         Apply(d.Id, toggle: false, nextMode: true);
-        Debug($"mode {d.Name} -> {(d.Mode + 1) % d.ModesCount}");
+        if (Plugin.DebugLogging.Value) Debug($"mode {d.Name} -> {(d.Mode + 1) % d.ModesCount}");
     }
 
     private static void Apply(string id, bool toggle, bool nextMode)
@@ -345,10 +371,8 @@ internal static class Selector
         _translator._controller.SetLightsState(states, force: false, animated: true);
     }
 
-    private static void Debug(string msg)
-    {
-        if (Plugin.DebugLogging.Value) Plugin.Log.LogInfo(msg);
-    }
+    // Callers check Plugin.DebugLogging first so the message string is never built when logging is off.
+    private static void Debug(string msg) => Plugin.Log.LogInfo(msg);
 
     internal static void Draw()
     {

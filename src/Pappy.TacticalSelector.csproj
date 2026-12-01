@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AssemblyName>Pappy.TacticalSelector</AssemblyName>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <!-- Folder of your SPT install. Override with: dotnet build -c Release -p:SPTPath="D:\SPT" -->
     <SPTPath Condition="'$(SPTPath)' == ''">C:\SPT</SPTPath>
     <ManagedPath>$(SPTPath)\EscapeFromTarkov_Data\Managed</ManagedPath>

@@ -34,7 +34,7 @@ Works with Fika. Every change goes through the game's own `SetLightsState` call,
 
 ## Install
 
-1. Download `Pappy-TacticalSelector-1.2.0.zip` from the [Releases](../../releases) page.
+1. Download `Pappy-TacticalSelector-1.2.1.zip` from the [Releases](../../releases) page.
 2. Open your SPT folder (the one with `EscapeFromTarkov.exe`).
 3. Extract the zip straight into that folder. You should end up with `BepInEx\plugins\Pappy-TacticalSelector\Pappy.TacticalSelector.dll`.
 4. **Updating from 1.1.0 or older?** Delete the old `BepInEx\plugins\TacticalSelector` folder so the mod doesn't load twice. You can also delete the old `BepInEx\config\com.cheddarridge.tacticalselector.cfg`.
@@ -82,6 +82,7 @@ The project references game and BepInEx DLLs straight from your SPT install (`Es
 
 ## Changelog
 
+- **1.2.1**: Performance. The mod now does no per-frame work at all unless you're holding T or the menu is open (Update/OnGUI run on a component that's only enabled then). While the menu is open, device state is read from cached components instead of rebuilding the list every frame (no per-frame allocations or localization lookups). Debug messages are only built when debug logging is on. No gameplay changes.
 - **1.2.0**: Renamed to PappySmokePole-TacticalSelector (by Pappy). New plugin GUID `com.pappysmokepole.tacticalselector` (settings reset once; see Install step 4). No gameplay changes.
 - **1.1.0**: Polished radial cards with item icons, ON/OFF pills, mode pips, fade-in and hover glow.
 - **1.0.0**: First release.
