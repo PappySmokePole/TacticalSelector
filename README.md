@@ -1,5 +1,7 @@
 # Pappy-TacticalSelector
 
+![Tactical Selector](docs/banner.png)
+
 A BepInEx client mod for SPT 4.1.x. Hold your tactical device key to pick **one** light, laser or combo device on your weapon from a radial menu, instead of toggling all of them at once.
 
 ## Features
@@ -12,6 +14,12 @@ A BepInEx client mod for SPT 4.1.x. Hold your tactical device key to pick **one*
   - **Right click**: cycles the hovered device to its next mode (for example visible / IR on combo units).
 - Only opens when the weapon has 2 or more devices (configurable). With fewer, T works like vanilla.
 - Stays out of the way if your in-game tactical setting is "Hold", or if your Tactical device key binding differs from the mod's key.
+
+## Screenshots
+
+![Hold T: the menu shows each device on your weapon](docs/menu-light-on.jpg)
+
+![Hover a device to pick just that one](docs/menu-pick-laser.jpg)
 
 ## Fika
 
