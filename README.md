@@ -17,6 +17,8 @@ A BepInEx client mod for SPT 4.1.x. Hold your tactical device key to pick **one*
 
 ## Screenshots
 
+![Demo: hold T, pick a device](docs/demo.gif)
+
 ![Hold T: the menu shows each device on your weapon](docs/menu-light-on.jpg)
 
 ![Hover a device to pick just that one](docs/menu-pick-laser.jpg)
