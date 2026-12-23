@@ -7,19 +7,24 @@ using BepInEx.Logging;
 using EFT;
 using EFT.InputSystem;
 using EFT.InventoryLogic;
+using System.Reflection;
+using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace TacticalSelector;
 
 [BepInPlugin(Guid, Name, Version)]
-public sealed class Plugin : BaseUnityPlugin
+public sealed class Plugin : BasePlugin
 {
     public const string Guid = "com.pappysmokepole.tacticalselector";
     public const string Name = "PappySmokePole-TacticalSelector";
-    public const string Version = "1.2.1";
+    public const string Version = "2.0.0";
 
-    internal static ManualLogSource Log;
+    internal static new ManualLogSource Log;
     internal static Plugin Instance;
 
     internal static ConfigEntry<bool> Enabled;
@@ -31,9 +36,9 @@ public sealed class Plugin : BaseUnityPlugin
     internal static ConfigEntry<float> MenuScale;
     internal static ConfigEntry<bool> DebugLogging;
 
-    private void Awake()
+    public override void Load()
     {
-        Log = Logger;
+        Log = base.Log;
         Instance = this;
 
         Enabled = Config.Bind("1. General", "Enabled", true,
@@ -58,17 +63,20 @@ public sealed class Plugin : BaseUnityPlugin
 
         // Update/OnGUI live on a separate component that is only enabled while the
         // key is held or the menu is open, so the mod costs nothing per frame otherwise.
-        Selector.Runner = gameObject.AddComponent<SelectorRunner>();
+        Selector.Runner = AddComponent<SelectorRunner>();
         Selector.Runner.enabled = false;
 
-        new Harmony(Guid).PatchAll(typeof(Patches));
+        new TranslateCommandPatch().Enable();
+        new TranslateAxesPatch().Enable();
         Log.LogInfo($"{Name} {Version} loaded");
     }
 }
 
 /// <summary>Per-frame driver. Disabled (no Update/OnGUI calls) while the selector is idle.</summary>
-internal sealed class SelectorRunner : MonoBehaviour
+public sealed class SelectorRunner : MonoBehaviour
 {
+    public SelectorRunner(IntPtr ptr) : base(ptr) { }
+
     private void Update()
     {
         try { Selector.Update(); }
@@ -90,12 +98,14 @@ internal sealed class SelectorRunner : MonoBehaviour
     }
 }
 
-internal static class Patches
+/// <summary>Intercepts the tactical-device key press for the local player.</summary>
+internal sealed class TranslateCommandPatch : ModulePatch
 {
-    // Intercept the tactical-device key press for the local player.
-    [HarmonyPatch(typeof(FirearmHandsInputTranslator), nameof(FirearmHandsInputTranslator.TranslateCommand))]
-    [HarmonyPrefix]
-    private static bool TranslateCommandPrefix(FirearmHandsInputTranslator __instance, ECommand command,
+    protected override MethodBase GetTargetMethod() =>
+        AccessTools.Method(typeof(FirearmHandsInputTranslator), nameof(FirearmHandsInputTranslator.TranslateCommand));
+
+    [PatchPrefix]
+    private static bool Prefix(FirearmHandsInputTranslator __instance, ECommand command,
         ref InputNode.ETranslateResult __result)
     {
         // Cheapest checks first: almost every command is irrelevant while the selector is idle.
@@ -129,7 +139,7 @@ internal static class Patches
         // Key bound to something other than our configured key: leave vanilla alone.
         if (!Input.GetKey(Plugin.MenuKey.Value)) return true;
 
-        LightsState[] states = __instance.GetCurrentLightStates();
+        Il2CppReferenceArray<LightsState> states = __instance.GetCurrentLightStates();
         if (states == null || states.Length < Plugin.MinDevices.Value) return true;
 
         Selector.BeginPending(__instance);
@@ -137,10 +147,16 @@ internal static class Patches
         return false;
     }
 
-    // Freeze camera look while the selector is open; the mouse drives the selector instead.
-    [HarmonyPatch(typeof(MoveInputTranslator), nameof(MoveInputTranslator.TranslateAxes))]
-    [HarmonyPrefix]
-    private static void TranslateAxesPrefix(MoveInputTranslator __instance, ref float[] axes)
+}
+
+/// <summary>Freezes camera look while the selector is open; the mouse drives the selector instead.</summary>
+internal sealed class TranslateAxesPatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() =>
+        AccessTools.Method(typeof(MoveInputTranslator), nameof(MoveInputTranslator.TranslateAxes));
+
+    [PatchPrefix]
+    private static void Prefix(MoveInputTranslator __instance, ref Il2CppStructArray<float> axes)
     {
         if (!Selector.IsMenuOpen || axes == null) return;
         Player p = __instance._controller;
@@ -205,7 +221,9 @@ internal static class Selector
         if (_translator == null) return false;
         Player p = _translator._player;
         if (p == null || !p.HealthController.IsAlive) return false;
-        if (!ReferenceEquals(p.HandsController, _translator._controller)) return false;
+        // wrappers differ between calls, so compare the game objects behind them
+        IFirearmHandsController current = _translator._controller;
+        if (current == null || p.HandsController == null || p.HandsController.Pointer != ((Il2CppObjectBase)current).Pointer) return false;
         return _translator._controller?.Item != null;
     }
 
@@ -304,8 +322,9 @@ internal static class Selector
         Weapon weapon = _translator._controller.Item;
         try { _weaponLabel = (weapon.ShortName.Localized() ?? "").ToUpperInvariant(); }
         catch { _weaponLabel = ""; }
-        foreach (LightComponent lc in weapon.AllSlots.Select(s => s.ContainedItem).GetComponents<LightComponent>())
+        foreach (Slot slot in weapon.AllSlots)
         {
+            LightComponent lc = slot?.ContainedItem?.GetItemComponent<LightComponent>();
             if (lc?.Item == null) continue;
             string name;
             try { name = lc.Item.ShortName.Localized(); }
@@ -360,13 +379,15 @@ internal static class Selector
 
     private static void Apply(string id, bool toggle, bool nextMode)
     {
-        LightsState[] states = _translator.GetCurrentLightStates();
+        Il2CppReferenceArray<LightsState> states = _translator.GetCurrentLightStates();
         if (states == null) return;
         for (int i = 0; i < states.Length; i++)
         {
-            if (states[i].Id != id) continue;
-            if (toggle) states[i].IsActive = !states[i].IsActive;
-            if (nextMode) states[i].LightMode++;
+            LightsState state = states[i];
+            if (state.Id != id) continue;
+            if (toggle) state.IsActive = !state.IsActive;
+            if (nextMode) state.LightMode++;
+            states[i] = state; // a game struct: the array hands out copies, so store it back
         }
         _translator._controller.SetLightsState(states, force: false, animated: true);
     }
