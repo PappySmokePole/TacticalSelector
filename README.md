@@ -2,7 +2,17 @@
 
 ![Tactical Selector](docs/banner.png)
 
-A BepInEx client mod for SPT 4.1.x. Hold your tactical device key to pick **one** light, laser or combo device on your weapon from a radial menu, instead of toggling all of them at once.
+A BepInEx client mod for SPT. Hold your tactical device key to pick **one** light, laser or combo device on your weapon from a radial menu, instead of toggling all of them at once.
+
+## Which version do I download?
+
+| Your SPT version | Download |
+|---|---|
+| **SPT 5.0.x** | **2.0.0** or newer (2.x) |
+| SPT 4.1.x | **1.2.1** (the last 1.x release) |
+
+2.x only works on SPT 5.0 and 1.x only works on SPT 4.1, so grab the one that matches your SPT. Same features in both.
+The 5.0 code is on `main`, the 4.1 code is tagged `v1.2.1`.
 
 ## Features
 
@@ -29,16 +39,17 @@ Works with Fika. Every change goes through the game's own `SetLightsState` call,
 
 ## Requirements
 
-- SPT 4.1.x (built and tested on 4.1.6)
-- BepInEx (included with SPT)
+- SPT 5.0.x for 2.x (BepInEx 6, comes with SPT 5.0), or SPT 4.1.x for 1.2.1
+- Fika is optional
 
 ## Install
 
-1. Download `Pappy-TacticalSelector-1.2.1.zip` from the [Releases](../../releases) page.
+1. Download the zip for your SPT version from the [Releases](../../releases) page (`Pappy-TacticalSelector-2.0.0.zip` for SPT 5.0, `Pappy-TacticalSelector-1.2.1.zip` for SPT 4.1).
 2. Open your SPT folder (the one with `EscapeFromTarkov.exe`).
 3. Extract the zip straight into that folder. You should end up with `BepInEx\plugins\Pappy-TacticalSelector\Pappy.TacticalSelector.dll`.
-4. **Updating from 1.1.0 or older?** Delete the old `BepInEx\plugins\TacticalSelector` folder so the mod doesn't load twice. You can also delete the old `BepInEx\config\com.cheddarridge.tacticalselector.cfg`.
-5. Start the game.
+4. Start the game.
+
+If you're on 4.1 and updating from 1.1.0 or older, delete the old `BepInEx\plugins\TacticalSelector` folder so the mod doesn't load twice.
 
 ## Uninstall
 
@@ -61,27 +72,31 @@ Settings are in `BepInEx\config\com.pappysmokepole.tacticalselector.cfg`, or in-
 
 ## Building from source
 
-1. Install the [.NET SDK](https://dotnet.microsoft.com/download) (8.0 or newer).
+These steps are for the SPT 5.0 version on `main`. For 4.1, check out the `v1.2.1` tag and follow the README there.
+
+1. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 2. Clone this repository.
-3. Build, pointing `SPTPath` at your SPT install (defaults to `C:\SPT`):
+3. Build:
 
    ```
-   dotnet build src/Pappy.TacticalSelector.csproj -c Release -p:SPTPath="C:\SPT"
+   dotnet build src/Pappy.TacticalSelector.csproj -c Release
    ```
 
-4. The DLL is written to `src/bin/Release/net472/Pappy.TacticalSelector.dll`.
+4. The DLL is written to `src/bin/Release/net10.0/Pappy.TacticalSelector.dll`.
 
-The project references game and BepInEx DLLs straight from your SPT install (`EscapeFromTarkov_Data\Managed` and `BepInEx\core`). Those files are not included in this repository.
+The game, BepInEx and SPT references come as NuGet packages from nuget.org and the SPT feed (`https://nuget.sp-tushonka.com/v3/index.json`), which `nuget.config` already sets up. Nothing from your install is needed.
 
 ### How it works
 
 - Prefix on `FirearmHandsInputTranslator.TranslateCommand` catches the ToggleTacticalDevice command and decides tap vs hold.
 - Prefix on `MoveInputTranslator.TranslateAxes` zeroes look input while the menu is open.
+- Both patches are SPT `ModulePatch` prefixes (the 5.0 game is IL2CPP).
 - The menu is drawn with IMGUI and uses the game's item icons.
 - Device changes are applied with `IFirearmHandsController.SetLightsState`.
 
 ## Changelog
 
+- **2.0.0**: Moved to SPT 5.0 (BepInEx 6 IL2CPP). Same features and settings as 1.2.1. Use 1.2.1 if you're still on SPT 4.1.
 - **1.2.1**: Performance. The mod now does no per-frame work at all unless you're holding T or the menu is open (Update/OnGUI run on a component that's only enabled then). While the menu is open, device state is read from cached components instead of rebuilding the list every frame (no per-frame allocations or localization lookups). Debug messages are only built when debug logging is on. No gameplay changes.
 - **1.2.0**: Renamed to PappySmokePole-TacticalSelector (by Pappy). New plugin GUID `com.pappysmokepole.tacticalselector` (settings reset once; see Install step 4). No gameplay changes.
 - **1.1.0**: Polished radial cards with item icons, ON/OFF pills, mode pips, fade-in and hover glow.
