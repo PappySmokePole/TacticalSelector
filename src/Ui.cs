@@ -29,30 +29,58 @@ internal static class Ui
     private static float _openTime;
     private static readonly float[] _hoverAnim = new float[16];
 
-    private static readonly Dictionary<string, ItemIcon> _icons = new Dictionary<string, ItemIcon>();
+    // Card icons. The game's icon cache (ItemIconCreator) is keyed by item hash only and
+    // ignores the requested size, and it saves what it renders to disk. Asking it for a 2x
+    // icon (2.0.0 did) puts that 2x picture in the stash for the same item, so here the
+    // game's normal 1x icon is only borrowed, and the sharp 2x card picture is rendered
+    // privately with GetItemSpriteAsync, which never touches the shared cache.
+    private sealed class CardIcon
+    {
+        public ItemIcon Shared;
+        public Il2CppSystem.Threading.Tasks.Task<Sprite> Pending;
+        public Sprite Sharp;
+    }
+
+    private static readonly Dictionary<string, CardIcon> _icons = new Dictionary<string, CardIcon>();
 
     internal static void OnOpen()
     {
         _openTime = Time.unscaledTime;
         Array.Clear(_hoverAnim, 0, _hoverAnim.Length);
-        if (_icons.Count > 64) _icons.Clear();
+        if (_icons.Count > 64) ClearIcons();
         foreach (DeviceEntry d in Selector.Devices) GetIcon(d);
+    }
+
+    private static void ClearIcons()
+    {
+        foreach (CardIcon c in _icons.Values)
+        {
+            // only our own renders; the shared icon belongs to the game's cache
+            if (c.Sharp == null) continue;
+            if (c.Sharp.texture != null) UnityEngine.Object.Destroy(c.Sharp.texture);
+            UnityEngine.Object.Destroy(c.Sharp);
+        }
+        _icons.Clear();
     }
 
     private static Sprite GetIcon(DeviceEntry d)
     {
         if (d.Item == null) return null;
-        if (!_icons.TryGetValue(d.Id, out ItemIcon icon) || icon == null)
+        if (!_icons.TryGetValue(d.Id, out CardIcon c))
         {
-            try { icon = ItemViewFactory.LoadItemIcon(d.Item, 2); }
-            catch (Exception e)
-            {
-                Plugin.Log.LogWarning($"icon load failed for {d.Name}: {e.Message}");
-                icon = null;
-            }
-            _icons[d.Id] = icon;
+            c = new CardIcon();
+            try { c.Shared = ItemViewFactory.LoadItemIcon(d.Item); }
+            catch (Exception e) { Plugin.Log.LogWarning($"icon load failed for {d.Name}: {e.Message}"); }
+            try { c.Pending = ItemViewFactory.GetItemSpriteAsync(d.Item, 2); }
+            catch (Exception e) { Plugin.Log.LogWarning($"icon render failed for {d.Name}: {e.Message}"); }
+            _icons[d.Id] = c;
         }
-        return icon?.Sprite;
+        if (c.Pending != null && c.Pending.IsCompleted)
+        {
+            if (!c.Pending.IsFaulted && !c.Pending.IsCanceled) c.Sharp = c.Pending.Result;
+            c.Pending = null;
+        }
+        return c.Sharp != null ? c.Sharp : c.Shared?.Sprite;
     }
 
     // ---------------- textures ----------------

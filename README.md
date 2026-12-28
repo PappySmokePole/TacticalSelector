@@ -44,7 +44,7 @@ Works with Fika. Every change goes through the game's own `SetLightsState` call,
 
 ## Install
 
-1. Download the zip for your SPT version from the [Releases](../../releases) page (`Pappy-TacticalSelector-2.0.0.zip` for SPT 5.0, `Pappy-TacticalSelector-1.2.1.zip` for SPT 4.1).
+1. Download the zip for your SPT version from the [Releases](../../releases) page (`Pappy-TacticalSelector-2.0.1.zip` for SPT 5.0, `Pappy-TacticalSelector-1.2.1.zip` for SPT 4.1).
 2. Open your SPT folder (the one with `EscapeFromTarkov.exe`).
 3. Extract the zip straight into that folder. You should end up with `BepInEx\plugins\Pappy-TacticalSelector\Pappy.TacticalSelector.dll`.
 4. Start the game.
@@ -96,6 +96,7 @@ The game, BepInEx and SPT references come as NuGet packages from nuget.org and t
 
 ## Changelog
 
+- **2.0.1**: Fixed light and laser icons showing too big in the stash after you'd used the selector. The game keeps one icon per item no matter what size was asked for (and saves it to its icon cache), so the selector's sharper card picture was being reused in the stash. Card pictures are now rendered separately and never touch the game's icon cache, and the game's icon cache is cleared once on the first start with 2.0.1 so icons that were already too big get redrawn at normal size. That bug was in 1.2.x on SPT 4.1 too. Thanks to anstandridge for the report.
 - **2.0.0**: Moved to SPT 5.0 (BepInEx 6 IL2CPP). Same features and settings as 1.2.1. Use 1.2.1 if you're still on SPT 4.1.
 - **1.2.1**: Performance. The mod now does no per-frame work at all unless you're holding T or the menu is open (Update/OnGUI run on a component that's only enabled then). While the menu is open, device state is read from cached components instead of rebuilding the list every frame (no per-frame allocations or localization lookups). Debug messages are only built when debug logging is on. No gameplay changes.
 - **1.2.0**: Renamed to PappySmokePole-TacticalSelector (by Pappy). New plugin GUID `com.pappysmokepole.tacticalselector` (settings reset once; see Install step 4). No gameplay changes.

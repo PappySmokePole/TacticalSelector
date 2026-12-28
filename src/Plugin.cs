@@ -22,7 +22,7 @@ public sealed class Plugin : BasePlugin
 {
     public const string Guid = "com.pappysmokepole.tacticalselector";
     public const string Name = "PappySmokePole-TacticalSelector";
-    public const string Version = "2.0.0";
+    public const string Version = "2.0.1";
 
     internal static new ManualLogSource Log;
     internal static Plugin Instance;
@@ -66,9 +66,36 @@ public sealed class Plugin : BasePlugin
         Selector.Runner = AddComponent<SelectorRunner>();
         Selector.Runner.enabled = false;
 
+        RepairIconCacheOnce();
+
         new TranslateCommandPatch().Enable();
         new TranslateAxesPatch().Enable();
         Log.LogInfo($"{Name} {Version} loaded");
+    }
+
+    /// <summary>
+    /// 2.0.0 asked the game for 2x device icons. The game caches icons by item only (not by
+    /// size) and saves them to its icon cache folder, so lights/lasers the selector had shown
+    /// were drawn too big in the stash from then on. Clear that cache once, the same way the
+    /// game does, so every icon is rendered again at its normal size. A marker file makes sure
+    /// this only ever happens on the first start with 2.0.1 or later.
+    /// </summary>
+    private static void RepairIconCacheOnce()
+    {
+        string marker = System.IO.Path.Combine(BepInEx.Paths.ConfigPath, Guid + ".iconcache-repaired");
+        if (System.IO.File.Exists(marker)) return;
+        try
+        {
+            if (Comfort.Common.Singleton<ItemIconCreator>.Instantiated)
+                Comfort.Common.Singleton<ItemIconCreator>.Instance.ClearMemoryCache();
+            ItemIconCache.ClearIconCache();
+            System.IO.File.WriteAllText(marker, "Icon cache cleared once by " + Name + " " + Version + " (fixes oversized stash icons from 2.0.0).");
+            Log.LogInfo("Cleared the game's item icon cache once (fixes oversized light/laser icons left by 2.0.0)");
+        }
+        catch (Exception e)
+        {
+            Log.LogWarning($"Could not clear the item icon cache: {e.Message}");
+        }
     }
 }
 
